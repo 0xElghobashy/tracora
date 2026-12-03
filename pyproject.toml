@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tracora"
+version = "0.1.0"
+description = "Local-first penetration testing management platform"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "pydantic>=2.9,<3",
+  "PyYAML>=6.0,<7",
+  "uvicorn[standard]>=0.32,<1",
+  "websockets>=13,<18",
+]
+
+[project.optional-dependencies]
+dev = ["httpx>=0.27,<1", "pytest>=8.3,<9", "pytest-asyncio>=0.24,<1"]
+
+[project.scripts]
+tracora-agent = "tracora_agent.cli:main"
+tracora = "tracora_agent.cli:tracora_main"
+tracora-server = "backend.app.server:main"
+tracora-agent-daemon = "tracora_agent.daemon:main"
+tracora-pty = "tracora_agent.pty_proxy:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent/src/tracora_agent", "backend"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"agent/src/tracora_agent/shell_integration/tracora.bash" = "tracora_agent/shell_integration/tracora.bash"
+"agent/src/tracora_agent/shell_integration/tracora.zsh" = "tracora_agent/shell_integration/tracora.zsh"
+"backend/app/classifier/rules/default.yaml" = "backend/app/classifier/rules/default.yaml"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

@@ -1,0 +1,37 @@
+rules:
+  # Keep documentation/editing rules ahead of generic shell/tool rules.
+  - name: tracora-notes
+    phase: reporting
+    pattern: '(^|\s)tracora\s+note(\s|$)'
+    tool: tracora note
+    confidence: 0.99
+  - name: markdown-editors
+    phase: reporting
+    pattern: '(?:^|\s)(?:vim|nvim|nano|code|gedit|mousepad)\s+[^\n]*\.md(?:\s|$)'
+    tool: markdown editor
+    confidence: 0.94
+  - name: pandoc
+    phase: reporting
+    pattern: '(?:^|\s)pandoc(?:\s|$)'
+    tool: pandoc
+    confidence: 0.97
+  - name: cherrytree
+    phase: reporting
+    pattern: '(?:^|\s)cherrytree(?:\s|$)'
+    tool: cherrytree
+    confidence: 0.97
+  - name: reporting-tools
+    phase: reporting
+    pattern: '(?:^|\s)(?:obsidian|libreoffice|report-tool)(?:\s|$)'
+    tool: reporting tool
+    confidence: 0.85
+  - name: reconnaissance
+    phase: recon
+    pattern: '(?:^|\s)(?:nmap|masscan|rustscan|subfinder|amass|assetfinder|whois|dig|host|nslookup|theHarvester|whatweb|httpx)(?:\s|$)'
+    tool: reconnaissance tool
+    confidence: 0.93
+  - name: testing
+    phase: testing
+    pattern: '(?:^|\s)(?:sqlmap|msfconsole|msfvenom|burpsuite|burp|nikto|gobuster|ffuf|wfuzz|hydra|john|hashcat|commix|nuclei|wpscan|dirb|enum4linux|searchsploit)(?:\s|$)'
+    tool: testing tool
+    confidence: 0.93
