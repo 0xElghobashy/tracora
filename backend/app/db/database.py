@@ -143,6 +143,11 @@ class Database:
         with self.connect() as conn:
             return self._dict(conn.execute("SELECT * FROM activities WHERE id=?", (activity_id,)).fetchone())
 
+    def get_activity_by_sequence(self, session_id: str, seq: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            return self._dict(conn.execute(
+                "SELECT * FROM activities WHERE session_id=? AND seq=?", (session_id, seq)).fetchone())
+
     def get_chunks(self, activity_id: int) -> list[dict[str, Any]]:
         with self.connect() as conn:
             return [dict(row) for row in conn.execute(

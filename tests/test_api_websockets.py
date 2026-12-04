@@ -59,3 +59,41 @@ def test_invalid_tokens_and_origins(tmp_path):
                                           headers={"origin": "http://localhost.evil"}):
                 pass
         assert dashboard_error.value.code == 4403
+
+
+def test_agent_resumes_acknowledged_commands_after_backend_restart(tmp_path):
+    database_path = tmp_path / "db.sqlite3"
+    token_path = tmp_path / "tokens"
+    app = create_app(Database(database_path), TokenStore(token_path))
+
+    def send_and_ack(agent, kind, payload):
+        agent.send_json(msg(kind, payload, ident=kind))
+        response = agent.receive_json()
+        assert response["type"] == "ack", response
+        assert response["id"] == kind
+
+    with TestClient(app) as client:
+        with client.websocket_connect(f"/ws/agent?token={app.state.tokens.agent_token}") as agent:
+            for session_id in ("s1", "s2"):
+                send_and_ack(agent, "session.open", {"session_id": session_id})
+                send_and_ack(agent, "command.start", {
+                    "session_id": session_id, "seq": 1, "command": "echo captured"})
+
+    # Recreate the app, leaving only SQLite to identify the acknowledged commands.
+    app = create_app(Database(database_path), TokenStore(token_path))
+    with TestClient(app) as client:
+        with client.websocket_connect(f"/ws/agent?token={app.state.tokens.agent_token}") as agent:
+            for session_id in ("s1", "s2"):
+                for _ in range(2):  # Replayed chunks must remain idempotent.
+                    send_and_ack(agent, "output.chunk", {
+                        "session_id": session_id, "command_seq": 1, "seq": 1, "data": session_id})
+                send_and_ack(agent, "command.interactive", {"session_id": session_id, "command_seq": 1})
+                send_and_ack(agent, "command.end", {"session_id": session_id, "seq": 1, "exit_code": 0})
+
+    for session_id in ("s1", "s2"):
+        activity = app.state.db.list_activities(session_id)[0]
+        assert activity["status"] == "success"
+        assert activity["interactive"] == 1
+        chunks = app.state.db.get_chunks(activity["id"])
+        assert len(chunks) == 1
+        assert bytes(chunks[0]["data"]) == session_id.encode()

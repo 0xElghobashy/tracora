@@ -34,8 +34,13 @@ async def agent_socket(ws: WebSocket):
     await ws.accept()
     db = ws.app.state.db
     classifier = ws.app.state.classifier
-    activity_by_seq: dict[tuple[str, int], int] = {}
     last_received: dict[str, int] = {}
+
+    def activity_id_for(session_id: str, seq: int) -> int | None:
+        # A reconnect may resume with output/end after command.start was acknowledged.
+        activity = db.get_activity_by_sequence(session_id, seq)
+        return activity["id"] if activity else None
+
     try:
         while True:
             raw = await ws.receive_json()
@@ -77,13 +82,12 @@ async def agent_socket(ws: WebSocket):
                         classifier_rule=classified.rule, classifier_confidence=classified.confidence,
                         tool_name=classified.tool_name, phase_source="manual" if requested_phase else "auto",
                         started_at=p.get("started_at"))
-                    activity_by_seq[(session_id, int(p["seq"]))] = activity["id"]
                     last_received[session_id] = max(last_received.get(session_id, 0), int(p["seq"]))
                     await ws.app.state.hub.broadcast(envelope("activity.created", activity))
                 elif msg.type == "command.interactive":
                     session_id = str(p["session_id"])
                     command_seq = int(p.get("command_seq", p.get("seq")))
-                    activity_id = activity_by_seq.get((session_id, command_seq))
+                    activity_id = activity_id_for(session_id, command_seq)
                     if activity_id is None:
                         raise ValueError("unknown activity")
                     activity = db.set_activity_interactive(activity_id)
@@ -92,7 +96,7 @@ async def agent_socket(ws: WebSocket):
                 elif msg.type == "output.chunk":
                     session_id = str(p["session_id"])
                     command_seq = int(p["command_seq"])
-                    activity_id = p.get("activity_id") or activity_by_seq.get((session_id, command_seq))
+                    activity_id = p.get("activity_id") or activity_id_for(session_id, command_seq)
                     if activity_id is None:
                         raise ValueError("unknown activity for output chunk")
                     if "data_base64" in p:
@@ -112,7 +116,7 @@ async def agent_socket(ws: WebSocket):
                 elif msg.type == "command.end":
                     activity_id = p.get("activity_id")
                     if activity_id is None:
-                        activity_id = activity_by_seq.get((str(p["session_id"]), int(p["seq"])))
+                        activity_id = activity_id_for(str(p["session_id"]), int(p["seq"]))
                     if activity_id is None:
                         raise ValueError("unknown activity")
                     exit_code = p.get("exit_code")
