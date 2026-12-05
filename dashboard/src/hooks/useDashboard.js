@@ -15,6 +15,10 @@ function upsert(rows, row) {
 
 function applyEvent(state, event) {
   if (event.type === "session.updated") return { ...state, sessions: upsert(state.sessions, event.payload) };
+  if (event.type === "activity.deleted") {
+    const id = String(event.payload?.id ?? event.id);
+    return { ...state, activities: state.activities.filter((item) => String(item.id) !== id) };
+  }
   if (["activity.created", "activity.updated", "activity.phase_changed"].includes(event.type)) {
     return { ...state, activities: upsert(state.activities, event.payload) };
   }
@@ -38,7 +42,12 @@ function reducer(state, action) {
       return { ...state, pending };
     }
     case "refresh-output": return { ...state, outputVersion: state.outputVersion + 1 };
-    case "settings": return { ...state, settings: { redaction_patterns: action.value }, outputVersion: state.outputVersion + 1 };
+    case "settings": {
+      const value = action.value && typeof action.value === "object"
+        ? action.value
+        : { ...state.settings, redaction_patterns: action.value };
+      return { ...state, settings: value, outputVersion: state.outputVersion + 1 };
+    }
     default: return state;
   }
 }
@@ -148,6 +157,10 @@ export function useDashboard(token) {
           return;
         }
         if (event.type === "activity.phase_changed") settle(event.id);
+        if (event.type === "workspace.refresh") {
+          syncRef.current();
+          return;
+        }
         if (event.type === "output.chunk") {
           for (const listener of subscribersRef.current) listener(event.payload);
           return;
@@ -225,6 +238,30 @@ export function useDashboard(token) {
     settingsVersion.current += 1;
     dispatch({ type: "settings", value });
   }, []);
+  const createActivity = useCallback(async (payload) => {
+    const activity = await apiRequest("/api/activities", token, {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    if (!activity || !Number.isInteger(activity.id)) throw new Error("The backend returned an invalid activity.");
+    // The create response and activity.created event may arrive in either order.
+    // Reducer upsert by database ID makes both deliveries idempotent.
+    dispatch({ type: "event", event: { type: "activity.created", payload: activity } });
+    return activity;
+  }, [token]);
 
-  return { ...state, reassignPhase, subscribeOutput, refresh, reconnect, dismissError, settingsSaved };
+  const deleteActivity = useCallback(async (activity) => {
+    dispatch({ type: "event", event: { type: "activity.deleted", payload: { id: activity.id } } });
+    try {
+      await apiRequest(`/api/activities/${encodeURIComponent(activity.id)}`, token, { method: "DELETE" });
+    } catch (failure) {
+      // Another open dashboard may have deleted it first; that is already the
+      // desired state, so only restore on errors that do not mean "not found".
+      if (failure.status !== 404) {
+        dispatch({ type: "event", event: { type: "activity.created", payload: activity } });
+        dispatch({ type: "error", value: errorMessage(failure) });
+      }
+    }
+  }, [token]);
+
+  return { ...state, reassignPhase, subscribeOutput, refresh, reconnect, dismissError, settingsSaved, createActivity, deleteActivity };
 }

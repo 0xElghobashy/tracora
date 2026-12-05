@@ -35,6 +35,7 @@ async def agent_socket(ws: WebSocket):
     db = ws.app.state.db
     classifier = ws.app.state.classifier
     last_received: dict[str, int] = {}
+    session_metadata: dict[str, dict] = {}
 
     def activity_id_for(session_id: str, seq: int) -> int | None:
         # A reconnect may resume with output/end after command.start was acknowledged.
@@ -51,14 +52,24 @@ async def agent_socket(ws: WebSocket):
                 continue
             p = msg.payload
             try:
+                if p.get("source") == "spool":
+                    settings = db.get_workspace_settings()
+                    if settings["recovery_mode"] != "recover_all" or "spool" not in settings["history_import_sources"]:
+                        await ws.send_json(envelope("ack", {"last_received_seq": int(p.get("seq", 0) or 0)}, msg.id))
+                        continue
                 if msg.type == "hello":
                     await ws.send_json(envelope("hello.ack", {"protocol": 1}, msg.id))
                     await ws.send_json(envelope("config.update", {"heartbeat_seconds": 30}, msg.id))
                 elif msg.type == "session.open":
+                    session_id = str(p["session_id"])
+                    metadata = {
+                        "name": str(p.get("name", "")), "shell": str(p.get("shell", "")),
+                        "tty": str(p.get("tty", "")), "pid": p.get("pid"),
+                        "hostname": str(p.get("hostname", "")), "started_at": p.get("started_at"),
+                    }
+                    session_metadata[session_id] = metadata
                     session = db.create_session(
-                        session_id=str(p["session_id"]), name=str(p.get("name", "")), shell=str(p.get("shell", "")),
-                        tty=str(p.get("tty", "")), pid=p.get("pid"), hostname=str(p.get("hostname", "")),
-                        started_at=p.get("started_at"))
+                        session_id=session_id, **metadata)
                     await ws.app.state.hub.broadcast(envelope("session.updated", session))
                 elif msg.type == "session.close":
                     session_id = str(p["session_id"])
@@ -75,12 +86,28 @@ async def agent_socket(ws: WebSocket):
                     requested_phase = p.get("phase")
                     if requested_phase is not None and requested_phase not in {"recon", "testing", "reporting", "uncategorized"}:
                         raise ValueError("invalid activity phase")
+                    ingestion_source = p.get("source", "live")
+                    if ingestion_source not in {"live", "spool"}:
+                        raise ValueError("invalid activity ingestion source")
+                    metadata = session_metadata.get(session_id, {})
+                    session, session_created = db.ensure_session(
+                        session_id,
+                        name=str(p.get("session_name") or p.get("name") or metadata.get("name") or session_id),
+                        shell=str(p.get("shell") or metadata.get("shell") or "bash"),
+                        tty=str(p.get("tty") or metadata.get("tty") or "pts/0"),
+                        pid=p.get("pid", metadata.get("pid")),
+                        hostname=str(p.get("hostname") or metadata.get("hostname") or "local"),
+                        started_at=p.get("session_started_at") or metadata.get("started_at"),
+                    )
+                    if session_created:
+                        await ws.app.state.hub.broadcast(envelope("session.updated", session))
                     classified = classifier.classify(command, argv)
                     activity = db.create_activity(session_id=session_id, seq=int(p["seq"]), command=command,
                         argv=argv, cwd=str(p.get("cwd", "")), interactive=bool(p.get("interactive", False)),
                         truncated=bool(p.get("truncated", False)), phase=requested_phase or classified.phase,
                         classifier_rule=classified.rule, classifier_confidence=classified.confidence,
                         tool_name=classified.tool_name, phase_source="manual" if requested_phase else "auto",
+                        ingestion_source=ingestion_source,
                         started_at=p.get("started_at"))
                     last_received[session_id] = max(last_received.get(session_id, 0), int(p["seq"]))
                     await ws.app.state.hub.broadcast(envelope("activity.created", activity))

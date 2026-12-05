@@ -22,6 +22,11 @@ const paths = {
   lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>,
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   copy: <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></>,
+  plus: <path d="M12 5v14m-7-7h14" />,
+  edit: <><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10Z" /><path d="M13 20h7" /></>,
+  trash: <><path d="M4 7h16M10 11v6m4-6v6M5 7l1 14h12l1-14M9 7V4h6v3" /></>,
+  up: <path d="m6 14 6-6 6 6" />,
+  download: <><path d="M12 3v12m-5-5 5 5 5-5" /><path d="M5 20h14" /></>,
 };
 
 export default function Icon({ name, size = 18, className = "", ...props }) {

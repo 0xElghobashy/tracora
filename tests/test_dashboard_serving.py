@@ -42,7 +42,11 @@ def test_backend_routes_stay_available_with_dashboard_mounted(dashboard_app):
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/api/sessions").json() == []
         assert client.get("/api/activities").json() == []
-        assert client.get("/api/settings").json() == {"redaction_patterns": ""}
+        assert client.get("/api/settings").json() == {
+            "redaction_patterns": "", "recovery_mode": "recover_all",
+            "history_import_sources": ["spool", "bash", "zsh"],
+            "history_import_scope": "count", "history_import_limit": 50,
+        }
         response = client.put("/api/settings/redaction_patterns", json={"value": "[]"})
         assert response.json() == {"key": "redaction_patterns", "value": "[]"}
         with client.websocket_connect(

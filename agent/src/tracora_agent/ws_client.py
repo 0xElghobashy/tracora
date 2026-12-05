@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .config import AgentConfig
 from .models import envelope
+from .spool import Spool
 
 
 class WebSocketClient:
@@ -19,50 +20,40 @@ class WebSocketClient:
         data_dir = Path(os.environ.get("TRACORA_DATA_DIR", "~/.local/share/tracora")).expanduser()
         self.spool_path = Path(spool_path or data_dir / "agent-spool.jsonl").expanduser()
         self.spool_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.spool = Spool(self.spool_path)
         self._socket: Any = None
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
         self._drain_lock = asyncio.Lock()
 
     def _read_spool(self) -> list[dict[str, Any]]:
-        if not self.spool_path.exists():
-            return []
-        records = []
-        for line in self.spool_path.read_text(encoding="utf-8").splitlines():
-            try:
-                record = json.loads(line)
-                if isinstance(record, dict) and {"v", "type", "id", "ts", "payload"} <= record.keys():
-                    records.append(record)
-            except json.JSONDecodeError:
-                # Preserve all valid durable records; an incomplete tail is ignored.
-                continue
-        return records
+        return self.spool.read()
 
     def _write_spool(self, records: list[dict[str, Any]]) -> None:
-        tmp = self.spool_path.with_suffix(self.spool_path.suffix + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            for record in records:
-                stream.write(json.dumps(record, separators=(",", ":")) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, self.spool_path)
-        os.chmod(self.spool_path, 0o600)
+        self.spool.write(records)
 
     async def enqueue(self, message_type: str, payload: dict[str, Any], message_id: str | None = None) -> dict[str, Any]:
         async with self._lock:
+            if message_type in {"session.open", "session.close", "command.start", "command.interactive", "output.chunk", "command.end"}:
+                payload = {**payload, "source": "live"}
             message = envelope(message_type, payload, message_id or str(uuid4()))
-            records = self._read_spool()
-            records.append(message)
-            self._write_spool(records)
+            self.spool.append(message)
             self._wake.set()
             return message
+
+    def _mark_spooled_records(self) -> int:
+        return self.spool.mark_recovered()
 
     async def connect(self) -> None:
         try:
             import websockets
         except ImportError as exc:
             raise RuntimeError("install websockets with the Tracora package dependencies") from exc
+        # Records already present before this connection attempt were captured
+        # while offline. Mark only that snapshot; events enqueued during the
+        # handshake are live and must retain their source.
+        async with self._lock:
+            self._mark_spooled_records()
         endpoint = self.config.endpoint + ("&" if "?" in self.config.endpoint else "?") + "token=" + self.config.token()
         self._socket = await websockets.connect(endpoint, max_size=128 * 1024, ping_interval=20)
         hello = envelope("hello", {"agent": "tracora-agent", "protocol": 1})
@@ -111,10 +102,7 @@ class WebSocketClient:
             if not await self._send_record(message):
                 raise ConnectionError(f"backend did not acknowledge queued {message.get('type')} event")
             async with self._lock:
-                records = self._read_spool()
-                if records and records[0].get("id") == message.get("id"):
-                    records.pop(0)
-                    self._write_spool(records)
+                self.spool.acknowledge(message["id"])
             sent += 1
 
     async def run(self, stop: asyncio.Event | None = None) -> None:

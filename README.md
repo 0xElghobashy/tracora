@@ -58,6 +58,7 @@ Tracora observes tools you run yourself. It does not install those tools, launch
 - **Automatic classification:** Applies ordered YAML regex rules and allows manual phase reassignment from the dashboard.
 - **Reporting notes:** Records explicit notes with `tracora note "your note"` from a monitored shell.
 - **Durable event delivery:** Spools events locally and removes them only after the backend acknowledges them. Command references are resolved from SQLite when delivery resumes after a reconnect or backend restart.
+- **Recovery and history import:** Choose whether to recover offline spool events, keep or clear the existing workspace, and import a bounded or complete Bash/Zsh history. Imported activities retain their `live`, `spool`, `bash_history`, or `zsh_history` source.
 - **Output redaction:** Masks common secrets and email addresses in served output, with configurable Python regex patterns.
 - **ANSI-aware output display:** Renders supported colors and text styles as React elements while discarding terminal controls and links.
 - **Local storage:** Uses SQLite and local files; the core workflow requires no cloud account or external AI service.
@@ -448,8 +449,12 @@ Default base URL: `http://127.0.0.1:8765`.
 | `GET` | `/api/activities?limit=200` | List recent activities; maximum limit 1,000. Accepts `session_id`. |
 | `GET` | `/api/activities/{activity_id}` | Get one activity. |
 | `GET` | `/api/activities/{activity_id}/output` | Read ordered, redacted output chunks. |
-| `GET` | `/api/settings` | Read redaction configuration. |
+| `GET` | `/api/settings` | Read redaction and recovery configuration. |
 | `PUT` | `/api/settings/redaction_patterns` | Update patterns with a JSON body containing a string `value`. |
+| `PUT` | `/api/settings` | Update recovery settings (`recovery_mode`, `history_import_sources`, `history_import_scope`, and `history_import_limit`). |
+| `GET` | `/api/recovery/status` | Read the active recovery policy and pending spool count. |
+| `POST` | `/api/recovery/sync` | Replay eligible spool events and import selected shell history. |
+| `POST` | `/api/recovery/discard-spool` | Permanently discard pending spool events. |
 | `GET` | `/docs` | FastAPI interactive API documentation. |
 | `GET` | `/openapi.json` | OpenAPI schema. |
 

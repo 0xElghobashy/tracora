@@ -10,10 +10,11 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocketClose
 
-from .api import activities, sessions, settings
+from .api import activities, classifier as classifier_api, recovery as recovery_api, sessions, settings
 from .auth import TokenStore
 from .classifier.engine import Classifier
 from .db.database import Database
+from .recovery import RecoveryService
 from .retention import cleanup_old_records
 from .ws import agent, dashboard
 
@@ -67,13 +68,17 @@ async def _retention_loop(database: Database):
         cleanup_old_records(database, days=30)
 
 
-def create_app(db: Database | None = None, tokens: TokenStore | None = None) -> FastAPI:
+def create_app(db: Database | None = None, tokens: TokenStore | None = None,
+               classifier: Classifier | None = None,
+               recovery_service: RecoveryService | None = None) -> FastAPI:
+    injected_database = db is not None
     data_dir = Path(os.environ.get("TRACORA_DATA_DIR", "~/.local/share/tracora")).expanduser()
     database = db or Database(os.environ.get("TRACORA_DB_PATH", str(data_dir / "tracora.sqlite3")))
     token_store = tokens or TokenStore(data_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await app.state.recovery.apply_startup_policy()
         cleanup_old_records(app.state.db, days=30)
         task = asyncio.create_task(_retention_loop(app.state.db))
         try:
@@ -88,11 +93,17 @@ def create_app(db: Database | None = None, tokens: TokenStore | None = None) -> 
     app = FastAPI(title="Tracora", version="0.1.0", lifespan=lifespan)
     app.state.db = database
     app.state.tokens = token_store
-    app.state.classifier = Classifier()
+    app.state.classifier = classifier or Classifier()
     app.state.hub = DashboardHub()
+    app.state.recovery = recovery_service or RecoveryService(
+        database, app.state.classifier, app.state.hub,
+        (database.path.parent if injected_database else data_dir) / "agent-spool.jsonl",
+    )
     app.include_router(sessions.router)
     app.include_router(activities.router)
+    app.include_router(classifier_api.router)
     app.include_router(settings.router)
+    app.include_router(recovery_api.router)
     app.include_router(agent.router)
     app.include_router(dashboard.router)
 
